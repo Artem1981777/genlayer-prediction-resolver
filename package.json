@@ -1,0 +1,16 @@
+{
+  "name": "genlayer-prediction-resolver",
+  "version": "0.4.0",
+  "description": "PredictionMarketResolver — standalone GenLayer Intelligent Contract resolving YES/NO/UNRESOLVED prediction markets from live web sources via validator consensus. Contract-only repo.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "deploy": "node --env-file=.env deploy.mjs",
+    "interact": "node --env-file=.env interact.mjs",
+    "test": "node --env-file=.env test.mjs"
+  },
+  "dependencies": {
+    "genlayer-js": "^1.1.8",
+    "viem": "^2.55.18"
+  }
+}
