@@ -1,0 +1,10 @@
+{
+  "mode": "disputed",
+  "deploy": "0x102b626a18df79373fc8f069d1699b282cfe915e355a7e6506ffc517c7bbae04",
+  "stake": "0xe8bb23aabd8f42b006ca192e2cfadfd2958cb4652c6deda8b46c58ea64fbba22",
+  "resolve": "0xca45c19975e0adec22d0ee15a20667fca5eee41f70bc37ecaffeed341fe0b603",
+  "dispute": "0x6bc1e3b29f600f66365dedd4b53de51d65fdb901c010554867914f2e4bbdb0ad",
+  "finalize": "0x632d29d1488f79960ca0a32b703686478de56bf1ad69682f201eb63a0a04b00d",
+  "refund": "0xc72df497780672e1bc306eafdc1ae4cec61e730bce126cec66cab05506768353",
+  "contract": "0xdD68687703bf29912cA60DBaDE5Cbbc503A64010"
+}

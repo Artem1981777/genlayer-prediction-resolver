@@ -1,0 +1,8 @@
+{
+  "mode": "open",
+  "deploy": "0x5b824a5edeb72a5668bf1723925b76f0fe03b5db704da6968eac02ce25d0febc",
+  "stake": "0xe6f0aca538c9a54230ebd91c05cfc6a614d14234eccbbf304927ae3cda9d26d1",
+  "finalize": "0xc5a8ef129885c0484c16a2e3585e619d13a613f66fae2356941cbd5841b1c5ae",
+  "refund": "0x5c3923bcbc004770e3a870678d3af826ec2c0a02217fe0fbc367e73893f14700",
+  "contract": "0x7a1BE20FaEB2476B48856bD9B35d549C101cd1e2"
+}

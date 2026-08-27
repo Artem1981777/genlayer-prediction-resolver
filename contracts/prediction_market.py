@@ -2,7 +2,7 @@
 from genlayer import *
 import json
 import hashlib
-# EVM interface used only to send native GEN to an address (external message, on finalization)
+from datetime import datetime, timezone
 @gl.evm.contract_interface
 class _NativeRecipient:
     class View:
@@ -29,7 +29,17 @@ class PredictionMarketResolver(gl.Contract):
     positions: str
     claims: str
     history: str
-    def __init__(self, question: str, rules: str, source1: str, source2: str, source3: str, market_id: str):
+    created_at: str
+    resolve_window: str
+    dispute_window: str
+    dispute_resolve_window: str
+    resolve_deadline: str
+    dispute_deadline: str
+    dispute_resolve_deadline: str
+    dispute_bond: str
+    disputer: str
+    dispute_bond_paid: str
+    def __init__(self, question: str, rules: str, source1: str, source2: str, source3: str, market_id: str, resolve_window_s: int, dispute_window_s: int, dispute_resolve_window_s: int, dispute_bond_wei: str):
         self.market_id = market_id.strip() if market_id.strip() else "market-1"
         self.creator = str(gl.message.sender_address)
         self.question = question
@@ -49,6 +59,28 @@ class PredictionMarketResolver(gl.Contract):
         self.positions = "{}"
         self.claims = "{}"
         self.history = "[]"
+        rw = int(resolve_window_s) if int(resolve_window_s) > 0 else 86400
+        dw = int(dispute_window_s) if int(dispute_window_s) > 0 else 86400
+        drw = int(dispute_resolve_window_s) if int(dispute_resolve_window_s) > 0 else 86400
+        now = int(datetime.now(timezone.utc).timestamp())
+        self.created_at = str(now)
+        self.resolve_window = str(rw)
+        self.dispute_window = str(dw)
+        self.dispute_resolve_window = str(drw)
+        self.resolve_deadline = str(now + rw)
+        self.dispute_deadline = ""
+        self.dispute_resolve_deadline = ""
+        try:
+            b = int(dispute_bond_wei)
+        except Exception:
+            b = 0
+        if b < 0:
+            b = 0
+        self.dispute_bond = str(b)
+        self.disputer = ""
+        self.dispute_bond_paid = "0"
+    def _now(self) -> int:
+        return int(datetime.now(timezone.utc).timestamp())
     def _load_json(self, raw: str, default):
         try:
             return json.loads(raw)
@@ -85,7 +117,7 @@ class PredictionMarketResolver(gl.Contract):
     @gl.public.view
     def get_state(self) -> dict:
         yes_pool, no_pool = self._pools()
-        return {"market_id": self.market_id, "creator": self.creator, "question": self.question, "rules": self.rules, "source1": self.source1, "source2": self.source2, "source3": self.source3, "question_hash": self.question_hash, "rules_hash": self.rules_hash, "status": self.status, "outcome": self.outcome, "rationale": self.rationale, "dispute_note": self.dispute_note, "dispute_outcome": self.dispute_outcome, "winning_side": self.winning_side, "settled_outcome": self.settled_outcome, "yes_pool": yes_pool, "no_pool": no_pool, "total_pool": yes_pool + no_pool, "positions": self.positions, "claims": self.claims, "history": self.history}
+        return {"market_id": self.market_id, "creator": self.creator, "question": self.question, "rules": self.rules, "source1": self.source1, "source2": self.source2, "source3": self.source3, "question_hash": self.question_hash, "rules_hash": self.rules_hash, "status": self.status, "outcome": self.outcome, "rationale": self.rationale, "dispute_note": self.dispute_note, "dispute_outcome": self.dispute_outcome, "winning_side": self.winning_side, "settled_outcome": self.settled_outcome, "yes_pool": yes_pool, "no_pool": no_pool, "total_pool": yes_pool + no_pool, "positions": self.positions, "claims": self.claims, "history": self.history, "now": self._now(), "created_at": self.created_at, "resolve_deadline": self.resolve_deadline, "dispute_deadline": self.dispute_deadline, "dispute_resolve_deadline": self.dispute_resolve_deadline, "resolve_window": self.resolve_window, "dispute_window": self.dispute_window, "dispute_resolve_window": self.dispute_resolve_window, "dispute_bond": self.dispute_bond, "disputer": self.disputer, "dispute_bond_paid": self.dispute_bond_paid}
     @gl.public.view
     def verify_question(self, q: str) -> bool:
         return hashlib.sha256(q.encode("utf-8")).hexdigest() == self.question_hash
@@ -144,6 +176,7 @@ class PredictionMarketResolver(gl.Contract):
     @gl.public.write.payable
     def stake(self, side: str):
         assert self.status == "open", "Staking is closed (market not open)"
+        assert self._now() <= int(self.resolve_deadline), "Staking window has closed; market is refundable"
         s = side.strip().upper()
         assert s in ("YES", "NO"), "Side must be YES or NO"
         amt = int(gl.message.value)
@@ -168,13 +201,19 @@ class PredictionMarketResolver(gl.Contract):
         self._resolve_now("")
         if self.outcome in ("YES", "NO"):
             self.status = "resolved"
+            self.dispute_deadline = str(self._now() + int(self.dispute_window))
         else:
             self.status = "open"
         self._append_history("initial", caller, "")
-    @gl.public.write
+    @gl.public.write.payable
     def dispute(self, reason: str):
         assert self.status == "resolved", "Can only dispute a resolved (not yet settled) market"
+        assert self.dispute_deadline != "" and self._now() <= int(self.dispute_deadline), "Dispute window has closed"
         assert len(reason.strip()) > 0, "Dispute must include a reason"
+        bond_required = int(self.dispute_bond)
+        amt = int(gl.message.value)
+        assert amt >= bond_required, "Dispute requires posting at least the dispute bond"
+        assert amt > 0, "Dispute requires a positive bond"
         items = self._load_history()
         disputes_so_far = 0
         for it in items:
@@ -182,8 +221,17 @@ class PredictionMarketResolver(gl.Contract):
                 disputes_so_far += 1
         assert disputes_so_far < 2, "Dispute limit reached for this market"
         self.dispute_note = reason
+        self.disputer = str(gl.message.sender_address)
+        self.dispute_bond_paid = str(amt)
         self.status = "disputed"
+        self.dispute_resolve_deadline = str(self._now() + int(self.dispute_resolve_window))
         self._append_history("dispute", str(gl.message.sender_address), reason)
+    def _return_bond(self):
+        amt = int(self.dispute_bond_paid)
+        who = self.disputer
+        if amt > 0 and who != "":
+            self.dispute_bond_paid = "0"
+            _NativeRecipient(Address(who)).emit_transfer(value=u256(amt))
     @gl.public.write
     def resolve_dispute(self):
         caller = str(gl.message.sender_address)
@@ -195,7 +243,12 @@ class PredictionMarketResolver(gl.Contract):
             self.dispute_outcome = "OVERTURNED"
         else:
             self.dispute_outcome = "UPHELD"
-        self.status = "resolved"
+        if self.outcome in ("YES", "NO"):
+            self.status = "resolved"
+            self.dispute_deadline = str(self._now() + int(self.dispute_window))
+        else:
+            self.status = "open"
+        self._return_bond()
         self._append_history("resolve_dispute", caller, self.dispute_note)
     @gl.public.write
     def settle(self):
@@ -218,6 +271,36 @@ class PredictionMarketResolver(gl.Contract):
         self.status = "voided"
         self.claims = "{}"
         self._append_history("void", caller, "")
+    @gl.public.write
+    def finalize(self):
+        now = self._now()
+        st = self.status
+        by = str(gl.message.sender_address)
+        if st == "open":
+            assert now > int(self.resolve_deadline), "Resolve deadline has not passed yet"
+            self.winning_side = ""
+            self.status = "refunded"
+            self.claims = "{}"
+            self._append_history("finalize_refund", by, "open market unresolved past deadline: full refund enabled")
+            return
+        if st == "resolved":
+            assert self.outcome in ("YES", "NO"), "Resolved market has no YES/NO outcome"
+            assert self.dispute_deadline != "" and now > int(self.dispute_deadline), "Dispute window has not passed yet"
+            self.settled_outcome = self.outcome
+            self.winning_side = self.outcome
+            self.status = "settled"
+            self.claims = "{}"
+            self._append_history("finalize_settle", by, "no dispute before deadline: settlement enabled")
+            return
+        if st == "disputed":
+            assert self.dispute_resolve_deadline != "" and now > int(self.dispute_resolve_deadline), "Dispute-resolve deadline has not passed yet"
+            self._return_bond()
+            self.winning_side = ""
+            self.status = "refunded"
+            self.claims = "{}"
+            self._append_history("finalize_refund", by, "creator failed to resolve dispute before deadline: full refund enabled")
+            return
+        assert False, "Nothing to finalize from the current status"
     @gl.public.write
     def claim(self) -> int:
         assert self.status == "settled", "Market is not settled yet"
@@ -246,7 +329,7 @@ class PredictionMarketResolver(gl.Contract):
         return payout
     @gl.public.write
     def refund(self) -> int:
-        assert self.status == "voided", "Refunds are only open on a voided market"
+        assert self.status in ("voided", "refunded"), "Refunds are only open on a voided or refunded market"
         caller = str(gl.message.sender_address)
         pos = self._positions()
         mine = pos.get(caller)
